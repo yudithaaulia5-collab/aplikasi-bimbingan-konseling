@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Database Lokal - Manajemen Kontak</title>
+    <!-- Load Tailwind CSS untuk styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Dexie.js - Pustaka pembantu untuk IndexedDB -->
+    <script src="https://unpkg.com/dexie@latest/dist/dexie.js"></script>
+    <style>
+        /* Menggunakan font Inter */
+        body { font-family: 'Inter', sans-serif; background-color: #f7f9fb; }
+        .card { box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div class="max-w-3xl mx-auto card bg-white rounded-xl p-6 md:p-10">
+        <h1 class="text-3xl font-bold text-gray-800 mb-2">Manajemen Kontak Lokal</h1>
+        <p class="text-sm text-gray-500 mb-6">Menggunakan IndexedDB (Dexie.js) - Semua data disimpan 100% di browser Anda.</p>
+
+        <!-- Form Tambah/Edit Kontak -->
+        <div id="formSection" class="border p-4 rounded-lg bg-blue-50/50 mb-8">
+            <h2 class="text-xl font-semibold text-gray-700 mb-4" id="formTitle">Tambah Kontak Baru</h2>
+            <!-- Area Pesan (Validasi/Sukses) -->
+            <div id="formMessage" class="hidden p-3 mb-4 rounded-lg text-sm font-medium"></div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <input type="text" id="contactName" placeholder="Nama Lengkap" required
+                       class="p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                <input type="email" id="contactEmail" placeholder="Email" required
+                       class="p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+                <input type="text" id="contactPhone" placeholder="Telepon (Opsional)"
+                       class="p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500">
+            </div>
+            <div class="flex justify-end space-x-2 mt-4">
+                <button id="saveButton"
+                        class="bg-blue-600 text-white p-3 rounded-lg hover:bg-blue-700 font-medium transition duration-150 shadow-md">
+                    Simpan Kontak
+                </button>
+                <button id="cancelEditButton" style="display:none;"
+                        class="bg-gray-400 text-white p-3 rounded-lg hover:bg-gray-500 font-medium transition duration-150">
+                    Batal Edit
+                </button>
+            </div>
+        </div>
+        
+        <!-- Daftar Kontak -->
+        <h2 class="text-2xl font-semibold text-gray-800 mb-4">Daftar Kontak</h2>
+        
+        <div id="contactListContainer" class="space-y-3">
+            <div class="text-gray-500 text-center p-6 border rounded-lg bg-gray-50" id="loadingMessage">Memuat database lokal...</div>
+            <div id="contactList" class="grid grid-cols-1 gap-4">
+                <!-- Data Kontak akan dimasukkan di sini oleh JavaScript -->
+            </div>
+        </div>
+
+        <button id="clearDBButton" class="mt-10 text-sm text-red-500 hover:text-red-700 transition duration-150">
+            Hapus Semua Database Lokal (IndexedDB)
+        </button>
+    </div>
+
+    <script type="module">
+        // ----------------------------------------------------
+        // Fasa 1: Definisi Database IndexedDB (Dexie.js)
+        // ----------------------------------------------------
+        
+        // Buat instance database baru
+        const db = new Dexie('AplikasiKontakLokalDB');
+
+        // Definisikan skema database dan tabel
+        // 'contacts' adalah nama tabel, '++id' adalah kunci utama yang otomatis bertambah
+        db.version(1).stores({
+            contacts: '++id, name, email' // Indeks pada 'id', 'name', dan 'email'
+        });
+
+        // ----------------------------------------------------
+        // Fasa 2: Fungsi CRUD
+        // ----------------------------------------------------
+
+        let editingId = null; // State untuk melacak ID kontak yang sedang diedit
+
+        /** Mengambil semua kontak dari IndexedDB. */
+        async function getContacts() {
+            try {
+                // Menggunakan .toArray() untuk mendapatkan semua data dari tabel 'contacts'
+                const contacts = await db.contacts.toArray();
+                return contacts;
+            } catch (error) {
+                console.error("Gagal mengambil kontak:", error);
+                return [];
+            }
+        }
+
+        /** Menyimpan atau memperbarui kontak. */
+        async function saveContact() {
+            const name = document.getElementById('contactName').value.trim();
+            const email = document.getElementById('contactEmail').value.trim();
+            const phone = document.getElementById('contactPhone').value.trim();
+
+            const formMessage = document.getElementById('formMessage');
+
+            // --- PERBAIKAN VALIDASI UI ---
+            if (!name || !email) {
+                formMessage.textContent = "Nama Lengkap dan Email harus diisi.";
+                formMessage.className = 'p-3 mb-4 rounded-lg text-sm font-medium bg-red-100 text-red-700 block';
+                return;
+            }
+            // Hapus pesan kesalahan jika validasi berhasil
+            formMessage.className = 'hidden p-3 mb-4 rounded-lg text-sm font-medium';
+            // -----------------------------
+
+            const contactData = { name, email, phone };
+
+            try {
+                if (editingId) {
+                    // UPDATE
+                    await db.contacts.update(editingId, contactData);
+                    console.log(`Kontak ID ${editingId} berhasil diperbarui.`);
+                } else {
+                    // CREATE
+                    await db.contacts.add(contactData);
+                    console.log("Kontak baru berhasil ditambahkan.");
+                }
+                
+                // Tampilkan pesan sukses sementara
+                formMessage.textContent = editingId ? "Kontak berhasil diperbarui!" : "Kontak baru berhasil ditambahkan!";
+                formMessage.className = 'p-3 mb-4 rounded-lg text-sm font-medium bg-green-100 text-green-700 block';
+
+                // Reset form dan refresh list
+                resetForm();
+                renderContacts();
+
+                // Hapus pesan sukses setelah 3 detik
+                setTimeout(() => {
+                    formMessage.className = 'hidden p-3 mb-4 rounded-lg text-sm font-medium';
+                }, 3000);
+
+            } catch (error) {
+                console.error("Gagal menyimpan kontak:", error);
+                // Tampilkan pesan error pada UI
+                formMessage.textContent = "Gagal menyimpan kontak. Lihat konsol untuk detail.";
+                formMessage.className = 'p-3 mb-4 rounded-lg text-sm font-medium bg-red-100 text-red-700 block';
+            }
+        }
+
+        /** Menghapus kontak berdasarkan ID. */
+        async function deleteContact(id) {
+            // MENGGANTI window.confirm() dengan aksi langsung dan pesan status sementara
+            const messageContainer = document.getElementById('contactListContainer');
+
+            try {
+                await db.contacts.delete(id);
+                
+                // Tampilkan pesan sukses sementara
+                messageContainer.insertAdjacentHTML('afterbegin', '<div id="temp-message-del" class="bg-green-100 text-green-700 p-3 rounded-lg text-sm mb-4 font-medium">Kontak berhasil dihapus.</div>');
+                setTimeout(() => document.getElementById('temp-message-del')?.remove(), 3000);
+                
+                console.log(`Kontak ID ${id} berhasil dihapus.`);
+                renderContacts();
+            } catch (error) {
+                console.error("Gagal menghapus kontak:", error);
+                messageContainer.insertAdjacentHTML('afterbegin', '<div id="temp-message-del" class="bg-red-100 text-red-700 p-3 rounded-lg text-sm mb-4 font-medium">Gagal menghapus kontak.</div>');
+                setTimeout(() => document.getElementById('temp-message-del')?.remove(), 3000);
+            }
+        }
+
+        /** Mengisi form untuk mode edit. */
+        async function editContact(id) {
+            // Hapus pesan form lama sebelum edit
+            const formMessage = document.getElementById('formMessage');
+            if (formMessage) {
+                 formMessage.className = 'hidden p-3 mb-4 rounded-lg text-sm font-medium';
+            }
+
+            try {
+                // Ambil kontak berdasarkan ID
+                const contact = await db.contacts.get(id);
+                if (contact) {
+                    // Atur state editing
+                    editingId = id;
+
+                    // Isi form
+                    document.getElementById('contactName').value = contact.name;
+                    document.getElementById('contactEmail').value = contact.email;
+                    document.getElementById('contactPhone').value = contact.phone;
+
+                    // Update UI form
+                    document.getElementById('formTitle').textContent = `Edit Kontak: ${contact.name}`;
+                    document.getElementById('saveButton').textContent = 'Perbarui Kontak';
+                    document.getElementById('cancelEditButton').style.display = 'inline-block';
+                    
+                    document.getElementById('formSection').scrollIntoView({ behavior: 'smooth' });
+                }
+            } catch (error) {
+                console.error("Gagal memuat data kontak untuk edit:", error);
+            }
+        }
+
+        /** Menghapus seluruh database IndexedDB. */
+        async function clearDatabase() {
+            // MENGGANTI window.confirm() dengan aksi langsung dan pesan status sementara
+            const messageContainer = document.getElementById('contactListContainer');
+            
+            // Konfirmasi sederhana di console 
+            console.warn("Memulai penghapusan database lokal..."); 
+
+            try {
+                await db.delete();
+                // Re-inisialisasi DB agar bisa digunakan lagi
+                await db.open(); 
+                
+                // Tampilkan pesan sukses sementara
+                messageContainer.insertAdjacentHTML('afterbegin', '<div id="temp-message-clear" class="bg-green-100 text-green-700 p-3 rounded-lg text-sm mb-4 font-medium">Database lokal berhasil dihapus!</div>');
+                setTimeout(() => document.getElementById('temp-message-clear')?.remove(), 3000);
+                
+                console.log("Database lokal berhasil dihapus dan diinisialisasi ulang.");
+                renderContacts();
+            } catch (error) {
+                console.error("Gagal menghapus database:", error);
+                messageContainer.insertAdjacentHTML('afterbegin', '<div id="temp-message-clear" class="bg-red-100 text-red-700 p-3 rounded-lg text-sm mb-4 font-medium">Gagal menghapus database.</div>');
+                setTimeout(() => document.getElementById('temp-message-clear')?.remove(), 3000);
+            }
+        }
+
+        // ----------------------------------------------------
+        // Fasa 3: Manajemen DOM dan UI
+        // ----------------------------------------------------
+
+        const contactList = document.getElementById('contactList');
+        
+        /** Merender ulang daftar kontak di UI. */
+        async function renderContacts() {
+            // Hapus pesan sementara sebelumnya jika ada
+            document.getElementById('temp-message-del')?.remove();
+            document.getElementById('temp-message-clear')?.remove();
+
+            document.getElementById('loadingMessage').style.display = 'none'; // Sembunyikan pesan loading
+            const contacts = await getContacts();
+            contactList.innerHTML = ''; // Kosongkan daftar saat ini
+
+            if (contacts.length === 0) {
+                contactList.innerHTML = '<div class="text-center text-gray-500 p-6 border rounded-lg bg-gray-50">Tidak ada kontak yang tersimpan.</div>';
+                return;
+            }
+
+            contacts.forEach(contact => {
+                const card = document.createElement('div');
+                card.className = 'flex flex-col md:flex-row justify-between p-5 rounded-lg bg-white border shadow-sm hover:shadow-md transition duration-200';
+                
+                // Detail Kontak
+                const details = document.createElement('div');
+                details.innerHTML = `
+                    <p class="text-lg font-semibold text-gray-800">${contact.name}</p>
+                    <p class="text-sm text-blue-600">${contact.email}</p>
+                    ${contact.phone ? `<p class="text-sm text-gray-500">${contact.phone}</p>` : ''}
+                `;
+
+                // Kontrol Tombol
+                const controls = document.createElement('div');
+                controls.className = 'flex space-x-3 mt-4 md:mt-0';
+
+                const editBtn = document.createElement('button');
+                editBtn.textContent = 'Edit';
+                editBtn.className = 'px-4 py-2 bg-yellow-500 text-white font-medium rounded-lg hover:bg-yellow-600 transition duration-150';
+                editBtn.onclick = () => editContact(contact.id);
+
+                const deleteBtn = document.createElement('button');
+                deleteBtn.textContent = 'Hapus';
+                deleteBtn.className = 'px-4 py-2 bg-red-600 text-white font-medium rounded-lg hover:bg-red-700 transition duration-150';
+                deleteBtn.onclick = () => deleteContact(contact.id);
+
+                controls.appendChild(editBtn);
+                controls.appendChild(deleteBtn);
+                
+                card.appendChild(details);
+                card.appendChild(controls);
+                contactList.appendChild(card);
+            });
+        }
+        
+        /** Mengatur ulang form input. */
+        function resetForm() {
+            editingId = null;
+            document.getElementById('contactName').value = '';
+            document.getElementById('contactEmail').value = '';
+            document.getElementById('contactPhone').value = '';
+            
+            document.getElementById('formTitle').textContent = 'Tambah Kontak Baru';
+            document.getElementById('saveButton').textContent = 'Simpan Kontak';
+            document.getElementById('cancelEditButton').style.display = 'none';
+
+            // Bersihkan pesan form 
+            const formMessage = document.getElementById('formMessage');
+            if (formMessage) {
+                 formMessage.className = 'hidden p-3 mb-4 rounded-lg text-sm font-medium';
+            }
+        }
+
+
+        // ----------------------------------------------------
+        // Fasa 4: Event Listeners
+        // ----------------------------------------------------
+
+        document.getElementById('saveButton').addEventListener('click', saveContact);
+        document.getElementById('cancelEditButton').addEventListener('click', resetForm);
+        document.getElementById('clearDBButton').addEventListener('click', clearDatabase);
+        
+        // Memuat kontak saat halaman dimuat
+        window.onload = async () => {
+            // Pastikan IndexedDB sudah terbuka
+            try {
+                await db.open();
+                renderContacts();
+            } catch (error) {
+                console.error("Gagal membuka database IndexedDB:", error);
+                document.getElementById('loadingMessage').textContent = 'Kesalahan saat memuat database lokal.';
+            }
+        };
+
+    </script>
+</body>
+</html>
